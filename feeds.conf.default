@@ -6,3 +6,6 @@ src-git video https://github.com/openwrt/video.git
 #src-git targets https://github.com/openwrt/targets.git
 #src-git oldpackages http://git.openwrt.org/packages.git
 #src-link custom /usr/src/openwrt/custom-feed
+src-git beeconmini_apps https://github.com/BeeconMini/beeconmini_apps.git;openwrt-25.12
+src-git istore https://github.com/linkease/istore;main
+src-git rtp2httpd https://github.com/stackia/rtp2httpd.git;main

@@ -66,6 +66,12 @@
 			gpio-export,output = <0>;
 			gpios = <&pio 34 GPIO_ACTIVE_LOW>;
 		};
+
+		usbpower {
+			gpio-export,name = "usbpower";
+			gpio-export,output = <1>;
+			gpios = <&pio 35 GPIO_ACTIVE_HIGH>;
+		};
 	};
 
 	i2c_sfp1: i2c-gpio-0 {
