@@ -19,8 +19,10 @@
 
 #define QCA_PPE_MAX_PORTS		8
 #define QCA_PPE_CPU_PORT		0
-/* One VSI per bridge; VSI 0 carries the standalone ports. */
-#define QCA_PPE_MAX_BRIDGES		(PPE_VSI_MAX - 1)
+/* One VSI per bridge; VSI 0 carries the standalone ports, the last one what no
+ * VLAN of a filtering port takes.
+ */
+#define QCA_PPE_MAX_BRIDGES		(PPE_VSI_MAX - 2)
 
 /* Flow table op engine */
 #define PPE_TBL_OP_ADD		0
@@ -303,6 +305,12 @@
 #define PPE_XLT_ACTION_W1(idx)		(PPE_IVLAN_BASE + 0x4000 + (idx) * 0x10 + 0x4)
 #define   PPE_XLT_VSI_CMD		BIT(11)
 #define   PPE_XLT_VSI			GENMASK(16, 12)
+
+/* Per service code: the ingress stages a frame carrying the code skips. */
+#define PPE_SERVICE_TBL(sc)		(PPE_IVLAN_BASE + 0x6000 + (sc) * 0x10)
+#define   PPE_SC_BYP_FLOW_LOOKUP	BIT(5)
+#define   PPE_SC_BYP_FLOW_ACTION	BIT(6)
+#define   PPE_SC_BYP_FLOW_SERVICE_CODE	BIT(14)
 
 /* --- PTX (base 0x020000) --- */
 #define PPE_PTX_BASE			0x020000
@@ -657,6 +665,12 @@
 #define PPE_L3_BASE			0x200000
 
 #define PPE_L3_VP_PORT_TBL(port)	(PPE_L3_BASE + 0x1000 + (port) * 0x10)
+/* A port's own L3 interface, in the first word, taken ahead of the one the
+ * VSI names (L3_VSI_TBL), also for a frame a VLAN translation rule puts in
+ * another VSI; only a PPPoE session entry resolves ahead of it.
+ */
+#define   PPE_L3_VP_L3_IF_VALID		BIT(0)
+#define   PPE_L3_VP_L3_IF		GENMASK(8, 1)
 #define   PPE_L3_VP_VSI_VALID		BIT(9)
 #define   PPE_L3_VP_VSI			GENMASK(14, 10)
 
@@ -1212,7 +1226,13 @@
 #define PPE_BM_PHY_START		8
 
 #define PPE_VSI_MAX			32
+#define PPE_VSI_NO_VLAN			(PPE_VSI_MAX - 1)
 #define PPE_VSI_INVALID			U32_MAX
+/* The ingress L3 interfaces: one per VSI, numbered as the VSI, then one per
+ * port for a port outside every bridge. Egress interfaces are allocated above.
+ */
+#define PPE_PORT_L3_IF(port)		(PPE_VSI_MAX + (port))
+#define PPE_L3_IF_FIXED			PPE_PORT_L3_IF(QCA_PPE_MAX_PORTS)
 #define PPE_DEFAULT_MTU			1514
 #define PPE_MAX_FRAME_SIZE		12288
 #define PPE_AGE_UNIT_MS			8000
@@ -1234,6 +1254,7 @@
 #define PPE_TRUNK_GROUPS		2
 
 #define PPE_XLT_TBL_NUM			64
+#define PPE_XLT_NO_VLAN			(PPE_XLT_TBL_NUM - 1)
 #define PPE_XLT_MISS_DROP		1
 #define PPE_XLT_CVID_ADDORREPLACE	1
 #define PPE_XLT_CVID_DEL		2
@@ -1328,8 +1349,11 @@ struct ppe_uplink {
 	u16 ref;
 	u16 vid;
 	u8 port;
+	/* No VSI of its own when untagged */
 	s8 vsi;
 	s8 mymac;
+	/* The interface its frames route on and its sessions name */
+	u8 l3_if;
 	int xlt;
 };
 
@@ -1540,6 +1564,7 @@ struct qca_ppe_priv {
 	u32 flow_cmd_id;
 	struct rhashtable flow_table;
 	struct list_head flow_list;
+	bool ft_stopped;
 	struct ppe_res *eg_l3_if;
 	struct ppe_res *pub_ip;
 	struct ppe_res *nexthop;
@@ -1603,8 +1628,9 @@ struct qca_ppe_priv {
 	int uplink_dev;
 	char uplink_name[IFNAMSIZ];
 	/* Where the uplink device meets the switch: the port, and the VLAN and
-	 * PPPoE session on it, zero for none. ul_port is -1 while the path is
-	 * not known. ul_tpid is the VLAN's protocol, zero when the port
+	 * PPPoE session on it, zero for none. ul_port is PPE_UL_UNKNOWN while
+	 * the path is not known, and PPE_UL_FOREIGN when it leads to a port of
+	 * another switch. ul_tpid is the VLAN's protocol, zero when the port
 	 * carries more than one tag. ul_dev is the uplink_dev the path was resolved
 	 * for, zero when the upload shaper's device stood in. Written under
 	 * flow_lock and ul_seq.
@@ -1686,6 +1712,10 @@ struct qca_ppe_priv {
 	DECLARE_BITMAP(xlt_bitmap, PPE_XLT_TBL_NUM);
 	/* The VSI each port is bound to, 0 outside a bridge. */
 	u32 port_vsi[QCA_PPE_MAX_PORTS];
+	/* The VSI a standalone port's untagged frames are classified into
+	 * while it carries a tagged uplink, 0 while it has none.
+	 */
+	u8 port_untag_vsi[QCA_PPE_MAX_PORTS];
 	/* The member mask each VSI was last programmed with, so a bridge flag
 	 * that narrows a flood class can reprogram every VSI it reaches.
 	 */
@@ -1940,6 +1970,7 @@ struct flow_block_offload;
 int ppe_setup_ft_block(struct qca_ppe_priv *priv,
 		       struct flow_block_offload *f);
 int ppe_flow_offload_init(struct qca_ppe_priv *priv);
+void ppe_flow_offload_stop(struct qca_ppe_priv *priv);
 bool ppe_flow_xmit(struct dsa_switch *ds, struct sk_buff *skb, u32 flow);
 void ppe_shaper_tx_wake(struct dsa_switch *ds, unsigned int queue);
 struct qca_edma_gso;
@@ -1955,6 +1986,10 @@ int ppe_flow_root_qdisc(struct qca_ppe_priv *priv, int port,
 void ppe_flow_root_gone(struct qca_ppe_priv *priv, int port);
 int ppe_flow_shaper_set(struct qca_ppe_priv *priv, bool upload,
 			const char *name);
+
+/* Values of ul_port that name no port of this switch. */
+#define PPE_UL_UNKNOWN		(-1)
+#define PPE_UL_FOREIGN		(-2)
 
 /* An ifindex takes all of an int, so the flags go above it. */
 #define PPE_XDEV_IFINDEX	GENMASK_ULL(31, 0)
@@ -1979,6 +2014,10 @@ enum ppe_vp_shape ppe_flow_vp_shape(struct qca_ppe_priv *priv,
 				    struct sk_buff *skb,
 				    struct metadata_dst *md);
 void ppe_flow_purge_vsi(struct qca_ppe_priv *priv, u32 vsi);
+void ppe_flow_port_l3_if_sync(struct qca_ppe_priv *priv, int port);
+void ppe_flow_port_untagged_sync(struct qca_ppe_priv *priv, int port);
+void ppe_flow_port_l3_if_init(struct qca_ppe_priv *priv, int port);
+void ppe_flow_port_l3_if_mtu(struct qca_ppe_priv *priv, int port, int mtu);
 void ppe_flow_drop_vp(struct qca_ppe_priv *priv, int vp,
 		      const struct net_device *br);
 void ppe_flow_offload_exit(struct qca_ppe_priv *priv);
@@ -1986,6 +2025,7 @@ void ppe_flow_offload_exit(struct qca_ppe_priv *priv);
 struct qca_ppe_bridge_vsi *bridge_vsi_find(struct qca_ppe_priv *priv,
 					   struct net_device *br_dev);
 void ppe_port_vsi_set(struct qca_ppe_priv *priv, int port, u32 vsi);
+void ppe_port_l3_if_set(struct qca_ppe_priv *priv, int port, bool valid);
 void ppe_port_mru_mtu_set(struct qca_ppe_priv *priv, int port, u32 frame_size);
 
 int ppe_vp_init(struct qca_ppe_priv *priv);

@@ -315,6 +315,15 @@ static int ath79_pcie_power_on(struct ath79_pcie_controller *apc)
 {
 	int ret;
 
+	/*
+	 * The bootloader may have left the host controller running, in a
+	 * state the endpoint cannot be used in. Always start from the
+	 * defaults.
+	 */
+	reset_control_assert(apc->hc_reset);
+	reset_control_assert(apc->phy_reset);
+	usleep_range(10, 20);
+
 	ret = reset_control_deassert(apc->hc_reset);
 	if (ret) {
 		dev_err(apc->dev, "failed to deassert hc reset: %d\n", ret);
@@ -334,16 +343,20 @@ static int ath79_pcie_start_link(struct ath79_pcie_controller *apc)
 {
 	u32 rst, app;
 
-	/* let the reference clock settle before releasing PERST# */
-	usleep_range(PCIE_T_PERST_CLK_US, 2 * PCIE_T_PERST_CLK_US);
-
+	/* hold the endpoint in reset */
 	rst = readl_relaxed(apc->ctrl_base + ATH79_PCIE_REG_RESET);
-	rst |= ATH79_PCIE_RESET_EP_RESET_L;
+	rst &= ~ATH79_PCIE_RESET_EP_RESET_L;
 	writel_relaxed(rst, apc->ctrl_base + ATH79_PCIE_REG_RESET);
 
+	/* within 10 ms of the host controller reset deassertion */
 	app = readl_relaxed(apc->ctrl_base + ATH79_PCIE_REG_APP);
 	app |= ATH79_PCIE_APP_LTSSM_ENABLE;
 	writel_relaxed(app, apc->ctrl_base + ATH79_PCIE_REG_APP);
+
+	/* power and reference clock are stable, release PERST# */
+	msleep(PCIE_T_PVPERL_MS);
+	rst |= ATH79_PCIE_RESET_EP_RESET_L;
+	writel_relaxed(rst, apc->ctrl_base + ATH79_PCIE_REG_RESET);
 
 	return 0;
 }
@@ -415,26 +428,20 @@ static int ath79_pcie_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(pll),
 				     "failed to enable the PCIe PLL\n");
 
+	ret = ath79_pcie_power_on(apc);
+	if (ret)
+		return ret;
+
+	ret = ath79_pcie_start_link(apc);
+	if (ret)
+		return ret;
+
 	/*
-	 * Do the full PCIE Root Complex Initialization Sequence if the PCIe
-	 * host controller is in reset.
+	 * Without a link the bus is registered empty. With one, the
+	 * endpoint may not answer configuration requests any earlier.
 	 */
-	if (reset_control_status(apc->hc_reset)) {
-		ret = ath79_pcie_power_on(apc);
-		if (ret)
-			return ret;
-
-		ret = ath79_pcie_start_link(apc);
-		if (ret)
-			return ret;
-
-		/*
-		 * Without a link the bus is registered empty. With one, the
-		 * endpoint may not answer configuration requests any earlier.
-		 */
-		if (!ath79_pcie_wait_link(apc))
-			msleep(PCIE_RESET_CONFIG_WAIT_MS);
-	}
+	if (!ath79_pcie_wait_link(apc))
+		msleep(PCIE_RESET_CONFIG_WAIT_MS);
 
 	apc->link_up = ath79_pcie_check_link(apc);
 	if (!apc->link_up)

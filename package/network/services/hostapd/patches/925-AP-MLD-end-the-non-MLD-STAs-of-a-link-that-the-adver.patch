@@ -150,9 +150,9 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  			os_get_reltime(&mld->adv_ttlm_established);
  		mld->adv_ttlm_state = HOSTAPD_ADV_TTLM_ESTABLISHED;
 +		hostapd_adv_ttlm_disassoc_non_mld_stas(hapd);
+ 		hostapd_neg_ttlm_adv_discard(hapd, mld->adv_ttlm_links);
  		break;
  	case ADV_TTLM_ENDED:
- 		hostapd_adv_ttlm_clear(hapd);
 --- a/src/ap/hostapd.h
 +++ b/src/ap/hostapd.h
 @@ -629,6 +629,7 @@ struct hostapd_mld {
@@ -189,7 +189,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	unsigned int power_capab:1;
 --- a/src/ap/wnm_ap.c
 +++ b/src/ap/wnm_ap.c
-@@ -971,11 +971,12 @@ int wnm_send_ess_disassoc_imminent(struc
+@@ -975,11 +975,12 @@ int wnm_send_ess_disassoc_imminent(struc
  }
  
  
@@ -207,7 +207,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  {
  	u8 *buf, *pos;
  	size_t buf_len;
-@@ -1046,6 +1047,21 @@ int wnm_send_bss_tm_req(struct hostapd_d
+@@ -1050,6 +1051,21 @@ int wnm_send_bss_tm_req(struct hostapd_d
  	os_free(buf);
  
  	hapd->openwrt_stats.wnm.bss_transition_request_tx++;
@@ -229,7 +229,7 @@ Signed-off-by: Felix Fietkau <nbd@nbd.name>
  	if (disassoc_timer) {
  #ifdef CONFIG_IEEE80211BE
  		/* Link removal is scheduled only when the Link Removal Imminent
-@@ -1081,6 +1097,21 @@ int wnm_send_bss_tm_req(struct hostapd_d
+@@ -1087,6 +1103,21 @@ int wnm_send_bss_tm_req(struct hostapd_d
  }
  
  

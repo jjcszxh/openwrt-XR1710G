@@ -453,6 +453,7 @@ define Build/fit-its
 		$(if $(DEVICE_DTS_DELIMITER),-l $(DEVICE_DTS_DELIMITER)) \
 		$(if $(DEVICE_DTS_LOADADDR),-s $(DEVICE_DTS_LOADADDR)) \
 		$(if $(DEVICE_DTS_OVERLAY),$(foreach dtso,$(DEVICE_DTS_OVERLAY), -O $(dtso):$(KERNEL_BUILD_DIR)/image-$(dtso).dtbo)) \
+		$(if $(DEVICE_DTS_MULTI),$(foreach multi,$(DEVICE_DTS_MULTI), -m $(multi))) \
 		-c $(if $(DEVICE_DTS_CONFIG),$(DEVICE_DTS_CONFIG),"config-1") \
 		-A $(LINUX_KARCH) -v $(LINUX_VERSION)
 endef
@@ -582,12 +583,13 @@ define Build/kernel-pack-npk
 endef
 
 define Build/linksys-image
-	let \
-		size="$$(stat -c%s $@)" \
-		pad="$(call exp_units,$(PAGESIZE))" \
-		offset="256" \
-		pad="(pad - ((size + offset) % pad)) % pad"; \
-		dd if=/dev/zero bs=$$pad count=1 | tr '\000' '\377' >> $@
+	$(if $(PAGESIZE), \
+		size="$$(stat -c%s $@)"; \
+		pad="$(call exp_units,$(PAGESIZE))"; \
+		offset="256"; \
+		pad="$$(( (pad - ((size + offset) % pad)) % pad ))"; \
+		[ "$$pad" -eq 0 ] || \
+			dd if=/dev/zero bs=$$pad count=1 | tr '\000' '\377' >> $@)
 	printf ".LINKSYS.01000409%-15s%08X%-8s%-16s" \
 		"$(call param_get_default,type,$(1),$(DEVICE_NAME))" \
 		"$$(cksum $@ | cut -d ' ' -f1)" \
