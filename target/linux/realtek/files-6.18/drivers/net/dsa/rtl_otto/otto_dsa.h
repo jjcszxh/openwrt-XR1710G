@@ -93,6 +93,7 @@ struct otto_dsa_port {
 	bool vlan_filtering:1;
 	u16 unaware_vid;	/* Reserved VID the port is a member of, or 0 */
 	bool host_uc_flood;	/* protected by uc_lm_lock */
+	bool uc_copy;		/* protected by uc_lm_lock, shares a VLAN with a foreign port */
 	/* Compared only: DSA frees its bridge before the driver hears of the leave */
 	const struct net_device *bridge_dev;
 	unsigned long rate_police_egress;
@@ -205,7 +206,6 @@ struct pie_rule {
 	u64 last_octet_cnt;
 
 	/* The following are requirements for the pie template */
-	bool is_egress;
 	bool is_ipv6;		/* This is a rule with IPv6 fields */
 
 	/* Fixed fields that are always matched against on RTL8380 */
@@ -379,7 +379,8 @@ struct otto_dsa_priv {
 	struct hlist_head host_uc_missing;	/* protected by reg_mutex */
 	struct mutex reg_mutex;		/* Mutex for individual register manipulations */
 	struct mutex pie_mutex;		/* Mutex for Packet Inspection Engine */
-	u32 pie_failed_blocks;		/* RTL930x blocks disabled after failed rollback */
+	u32 pie_failed_blocks;		/* blocks disabled for a row that could not be cleared */
+	u8 pie_templates[MAX_PIE_ENTRIES / PIE_BLOCK_SIZE][PIE_BLOCK_TEMPLATES];
 	int link_state_irq;
 	bool link_state_irq_requested;
 	int mirror_group_ports[4];
@@ -455,6 +456,8 @@ struct otto_dsa_priv {
 	bool tc_initialized;
 	struct dentry *tc_debugfs;
 	struct mutex tc_flow_lock;	/* Serializes tc flower add/del/stats */
+	struct list_head tc_flows;	/* flower rules with a PIE entry, under tc_flow_lock */
+	struct rtl83xx_flow **tc_rows;	/* the one in each PIE entry for tc, under tc_flow_lock */
 	DECLARE_BITMAP(pie_use_bm, MAX_PIE_ENTRIES);
 	DECLARE_BITMAP(octet_cntr_use_bm, MAX_COUNTERS);
 	DECLARE_BITMAP(packet_cntr_use_bm, MAX_COUNTERS * 2);
@@ -471,6 +474,7 @@ struct otto_dsa_priv {
 	struct mutex counters_lock;
 
 	struct notifier_block vlan_mac_nb;
+	struct notifier_block vlan_obj_nb;
 	struct delayed_work vlan_mac_work;
 	u8 vlan_mac_retry_shift;
 
@@ -495,6 +499,8 @@ struct fdb_update_work {
 	u64 macs[];
 };
 
+void otto_dsa_fdb_port_changed(struct otto_dsa_priv *priv, int old_port);
+void otto_dsa_lag_member_removed(struct otto_dsa_priv *priv, int port);
 int otto_dsa_fast_age(struct otto_dsa_priv *priv, int port, int vid);
 void rtldsa_port_fast_age(struct dsa_switch *ds, int port);
 int otto_dsa_port_from_netdev(const struct net_device *dev, struct otto_dsa_priv *priv);

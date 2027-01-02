@@ -83,6 +83,31 @@ config-$(call config_package,wil6210) += WIL6210
 
 define KernelPackage/ath/config
   if PACKAGE_kmod-ath
+	config PACKAGE_ATH_DFS
+		bool "Enable DFS support"
+		default y
+		help
+		  Dynamic frequency selection (DFS) is required for most of the 5 GHz band
+		  channels in Europe, US, and Japan.
+
+		  Select this option if you want to use such channels.
+
+	config PACKAGE_ATH_DYNACK
+		bool "Enable Dynack support"
+		depends on PACKAGE_kmod-ath9k-common
+		help
+		  Enables support for Dynamic ACK estimation, which allows the fastest possible speed
+		  at any distance automatically by increasing/decreasing the max frame ACK time for
+		  the most remote station detected.  It can be enabled by using iw (iw phy0 set distance auto),
+		  or by sending the NL80211_ATTR_WIPHY_DYN_ACK flag to mac80211 driver using netlink.
+
+		  Select this option if you want to enable this feature
+
+  endif
+
+  menu "Common Atheros wireless driver options"
+	depends on PACKAGE_kmod-ath || PACKAGE_kmod-ath11k
+
 	config ATH_USER_REGD
 		bool "Force Atheros drivers to respect the user's regdomain settings"
 		default y
@@ -98,37 +123,16 @@ define KernelPackage/ath/config
 	config PACKAGE_ATH_DEBUG
 		bool "Atheros wireless debugging"
 		help
-		  Say Y, if you want to debug atheros wireless drivers.
-		  Only ath9k & ath10k & ath11k make use of this.
-
-	config PACKAGE_ATH_DFS
-		bool "Enable DFS support"
-		default y
-		help
-		  Dynamic frequency selection (DFS) is required for most of the 5 GHz band
-		  channels in Europe, US, and Japan.
-
-		  Select this option if you want to use such channels.
+		  Say Y to enable debugging for supported Atheros wireless drivers.
 
 	config PACKAGE_ATH_SPECTRAL
 		bool "Atheros spectral scan support"
-		depends on PACKAGE_ATH_DEBUG
+		depends on PACKAGE_ATH_DEBUG && PACKAGE_MAC80211_DEBUGFS
 		select KERNEL_RELAY
 		help
 		  Say Y to enable access to the FFT/spectral data via debugfs.
 
-	config PACKAGE_ATH_DYNACK
-		bool "Enable Dynack support"
-		depends on PACKAGE_kmod-ath9k-common
-		help
-		  Enables support for Dynamic ACK estimation, which allows the fastest possible speed
-		  at any distance automatically by increasing/decreasing the max frame ACK time for
-		  the most remote station detected.  It can be enabled by using iw (iw phy0 set distance auto),
-		  or by sending the NL80211_ATTR_WIPHY_DYN_ACK flag to mac80211 driver using netlink.
-
-		  Select this option if you want to enable this feature
-
-  endif
+  endmenu
 endef
 
 define KernelPackage/qcom-qmi-helpers
@@ -241,9 +245,9 @@ define KernelPackage/ath9k/config
 		depends on PACKAGE_kmod-ath9k
 		default y if (x86_64 || i386)
 
-       config ATH9K_TX99
-               bool "Enable TX99 support (WARNING: testing only, breaks normal operation!)"
-               depends on PACKAGE_kmod-ath9k
+	config ATH9K_TX99
+		bool "Enable TX99 support (WARNING: testing only, breaks normal operation!)"
+		depends on PACKAGE_kmod-ath9k && PACKAGE_MAC80211_DEBUGFS
 
 	config ATH9K_UBNTHSR
 		bool "Support for Ubiquiti UniFi Outdoor+ access point"

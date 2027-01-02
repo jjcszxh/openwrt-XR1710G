@@ -574,28 +574,35 @@ static void rteth_reclaim_tx_ring(struct rteth_ctrl *ctrl, int r)
 	}
 }
 
-/* Returns whether frames are still outstanding on a running queue */
+/* Reclaim completed TX frames, wake stopped queues and report pending TX */
 static bool rteth_reclaim_tx_rings(struct rteth_ctrl *ctrl, bool skip_idle)
 {
 	bool outstanding = false;
 
 	for (int r = 0; r < RTETH_TX_RINGS; r++) {
+		struct rteth_tx_info *tx_info = &ctrl->tx_info[r];
 		struct netdev_queue *txq;
 
 		/* Cached-memory fast path, made stable by the lock below */
 		if (skip_idle &&
-		    READ_ONCE(ctrl->tx_info[r].send_count) ==
-		    READ_ONCE(ctrl->tx_info[r].clean_count))
+		    READ_ONCE(tx_info->send_count) ==
+		    READ_ONCE(tx_info->clean_count))
 			continue;
 
 		txq = netdev_get_tx_queue(ctrl->dev, r);
 
 		__netif_tx_lock(txq, smp_processor_id());
 
-		if (!netif_xmit_frozen_or_stopped(txq)) {
-			rteth_reclaim_tx_ring(ctrl, r);
-			if (ctrl->tx_info[r].send_count != ctrl->tx_info[r].clean_count)
-				outstanding = true;
+		rteth_reclaim_tx_ring(ctrl, r);
+		if (tx_info->send_count != tx_info->clean_count)
+			outstanding = true;
+
+		if (unlikely(netif_tx_queue_stopped(txq)) &&
+		    tx_info->send_count - tx_info->clean_count < RTETH_TX_RING_SIZE) {
+			spin_lock(&ctrl->tx_lock);
+			if (ctrl->reset_state == RTETH_RESET_IDLE)
+				netif_tx_wake_queue(txq);
+			spin_unlock(&ctrl->tx_lock);
 		}
 
 		__netif_tx_unlock(txq);
@@ -1211,8 +1218,7 @@ static int rteth_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	}
 
 	if (port >= 0)
-		ctrl->cfg->create_tx_header(frag, port, ctrl->cfg->tx_queue_from_priority ?
-					    min_t(u32, skb->priority, 7) : 0);
+		ctrl->cfg->create_tx_header(frag, port, min_t(u32, skb->priority, 7));
 
 	/* Hand frag over to switch */
 	dma_wmb();
@@ -1722,7 +1728,6 @@ static const struct rteth_cfg rteth_930x_cfg = {
 	.l2_ntfy_if_intr_msk	= RTETH_930X_L2_NTFY_IF_INTR_MSK,
 	.mac_force_mode_ctrl	= RTETH_930X_MAC_FORCE_MODE_CTRL,
 	.rst_glb_ctrl		= RTETH_930X_RST_GLB_CTRL_0,
-	.tx_queue_from_priority	= true,
 	.mac_reg		= { RTETH_930X_MAC_L2_ADDR_CTRL },
 	.confirm_disable_irqs	= rteth_93xx_confirm_disable_irqs,
 	.enable_rx_irq		= rteth_93xx_enable_rx_irq,
@@ -1760,7 +1765,6 @@ static const struct rteth_cfg rteth_931x_cfg = {
 	.l2_ntfy_if_intr_msk	= RTETH_931X_L2_NTFY_IF_INTR_MSK,
 	.mac_force_mode_ctrl	= RTETH_931X_MAC_FORCE_MODE_CTRL,
 	.rst_glb_ctrl		= RTETH_931X_RST_GLB_CTRL,
-	.tx_queue_from_priority	= true,
 	.mac_reg		= { RTETH_931X_MAC_L2_ADDR_CTRL },
 	.confirm_disable_irqs	= rteth_93xx_confirm_disable_irqs,
 	.enable_rx_irq		= rteth_93xx_enable_rx_irq,
